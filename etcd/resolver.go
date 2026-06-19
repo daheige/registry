@@ -55,7 +55,7 @@ func (b *etcdResolverBuilder) Build(target resolver.Target, cc resolver.ClientCo
 	}
 
 	// 初始化地址列表。
-	endpoints, err := d.Get(ctx, service, version)
+	endpoints, err := d.GetEndpoints(ctx, service, version)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -94,7 +94,7 @@ type etcdResolver struct {
 
 // ResolveNow 实现 resolver.Resolver。
 func (r *etcdResolver) ResolveNow(_ resolver.ResolveNowOptions) {
-	endpoints, err := r.discovery.Get(context.Background(), r.service, r.version)
+	endpoints, err := r.discovery.GetEndpoints(context.Background(), r.service, r.version)
 	if err != nil {
 		log.Printf("etcd resolver resolve now failed: %v", err)
 		return

@@ -50,7 +50,9 @@ func NewEtcdDiscovery(etcdEndpoints []string, prefix string, timeout time.Durati
 	}, nil
 }
 
-func (d *etcdDiscovery) Get(ctx context.Context, service, version string) ([]registry.Endpoint, error) {
+// GetEndpoints 返回指定服务和版本的所有可用节点。
+// 当 version 为空时，返回该服务下所有不区分版本的节点。
+func (d *etcdDiscovery) GetEndpoints(ctx context.Context, service, version string) ([]registry.Endpoint, error) {
 	prefix := d.servicePrefix(service, version)
 
 	ctx, cancel := context.WithTimeout(ctx, d.timeout)
@@ -70,20 +72,23 @@ func (d *etcdDiscovery) Get(ctx context.Context, service, version string) ([]reg
 	return parseEndpoints(kvs), nil
 }
 
-// GetEndpoints 返回指定服务的所有可用节点（不区分版本）。
-func (d *etcdDiscovery) GetEndpoints(ctx context.Context, service string) ([]registry.Endpoint, error) {
-	service = sanitizeService(service)
-	prefix := fmt.Sprintf("%s/%s/", d.prefix, service)
-
-	ctx, cancel := context.WithTimeout(ctx, d.timeout)
-	defer cancel()
-
-	resp, err := d.client.Get(ctx, prefix, clientv3.WithPrefix())
+// Get 基于指定的服务选择策略返回一个可用节点。
+// 未指定策略时，默认使用 RoundRobinHandler。
+func (d *etcdDiscovery) Get(ctx context.Context, service, version string, strategyHandler ...registry.StrategyHandler) (registry.Endpoint, error) {
+	endpoints, err := d.GetEndpoints(ctx, service, version)
 	if err != nil {
-		return nil, fmt.Errorf("etcd get failed: %w", err)
+		return registry.Endpoint{}, err
+	}
+	if len(endpoints) == 0 {
+		return registry.Endpoint{}, fmt.Errorf("no available endpoint for service %s version %s", service, version)
 	}
 
-	return parseEndpoints(resp.Kvs), nil
+	handler := registry.RoundRobinHandler
+	if len(strategyHandler) > 0 && strategyHandler[0] != nil {
+		handler = strategyHandler[0]
+	}
+
+	return handler(endpoints), nil
 }
 
 // String 返回发现中心名称。
@@ -101,7 +106,7 @@ func (d *etcdDiscovery) watch(ctx context.Context, service, version string) (*et
 	}
 
 	// 先获取一次全量作为初始值。
-	endpoints, err := d.Get(ctx, service, version)
+	endpoints, err := d.GetEndpoints(ctx, service, version)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +132,7 @@ func (d *etcdDiscovery) watch(ctx context.Context, service, version string) (*et
 				}
 
 				// 每次收到事件后重新拉取全量，保证删除/更新都能正确反映。
-				endpoints, err := d.Get(watchCtx, service, version)
+				endpoints, err := d.GetEndpoints(watchCtx, service, version)
 				if err != nil {
 					continue
 				}

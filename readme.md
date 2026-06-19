@@ -77,10 +77,17 @@ type Registry interface {
 
 // Discovery 服务发现接口。
 type Discovery interface {
-    Get(ctx context.Context, service, version string) ([]Endpoint, error)
-    GetEndpoints(ctx context.Context, service string) ([]Endpoint, error)
+    // 返回指定服务和版本的所有可用节点；version 为空时聚合该服务下所有版本节点。
+    GetEndpoints(ctx context.Context, service, version string) ([]Endpoint, error)
+
+    // 根据指定策略返回一个可用节点；未指定策略时默认使用 RoundRobinHandler。
+    Get(ctx context.Context, service, version string, strategyHandler ...StrategyHandler) (Endpoint, error)
+
     String() string
 }
+
+// StrategyHandler 服务实例选择策略。
+type StrategyHandler func(endpoints []Endpoint) Endpoint
 
 // Endpoint 服务节点信息。
 type Endpoint struct {
@@ -255,14 +262,28 @@ if err != nil {
     log.Fatal(err)
 }
 
-// 按 service + version 获取
-endpoints, err := discovery.Get(context.Background(), "order_service", "v1")
+// 按 service + version 获取全部节点
+endpoints, err := discovery.GetEndpoints(context.Background(), "order_service", "v1")
 if err != nil {
     log.Fatal(err)
 }
 
-// 不区分版本获取
-endpoints, err = discovery.GetEndpoints(context.Background(), "order_service")
+// 不区分版本获取全部节点
+endpoints, err = discovery.GetEndpoints(context.Background(), "order_service", "")
+if err != nil {
+    log.Fatal(err)
+}
+
+// 使用默认策略（RoundRobinHandler）获取单个节点
+endpoint, err := discovery.Get(context.Background(), "order_service", "v1")
+if err != nil {
+    log.Fatal(err)
+}
+
+// 使用自定义策略获取单个节点
+endpoint, err = discovery.Get(context.Background(), "order_service", "v1", func(eps []registry.Endpoint) registry.Endpoint {
+    return eps[0]
+})
 if err != nil {
     log.Fatal(err)
 }
@@ -316,8 +337,9 @@ resolver.Register(builder)
 ## 注意事项
 
 - `Endpoint.Address` 应为 `host:port` 格式，gRPC 场景不要带 `http://` 前缀。
-- `Endpoint.Version` 为空时，etcd key 中省略版本段；发现端按 `service` 查询时也会聚合所有版本。
-- 发现端 `Discovery.Get` / `GetEndpoints` 会按 `Address` 去重，不校验 `Healthy` 字段，请确保注册时按需设置健康状态并在业务侧过滤。
+- `Endpoint.Version` 为空时，etcd key 中省略版本段；发现端按 `service` 查询（version 传空）时会聚合所有版本。
+- 发现端 `Discovery.GetEndpoints` 会按 `Address` 去重，不校验 `Healthy` 字段，请确保注册时按需设置健康状态并在业务侧过滤。
+- `Discovery.Get` 用于按策略选择单个节点，未指定策略时默认使用 `RoundRobinHandler`。
 - gRPC resolver 内部使用 etcd watch 监听服务变化，`Discovery` 公共接口不暴露 watch 方法。
 - 多个实例只需使用不同 `Address`（或显式指定 `WithInstanceID`），即可同时注册而不互相覆盖。
 - `Deregister()` 幂等且安全，程序优雅退出时建议通过 `defer` 调用。
