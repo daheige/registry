@@ -52,7 +52,7 @@ func TestParseTarget(t *testing.T) {
 }
 
 func TestEtcdResolverBuilderEmptyService(t *testing.T) {
-	b := NewEtcdResolverBuilder(nil, "")
+	b := NewEtcdResolverBuilder(nil)
 	_, err := b.Build(resolver.Target{URL: url.URL{Path: "/"}}, nil, resolver.BuildOptions{})
 	if err == nil {
 		t.Fatal("Build with empty service expected error, got nil")

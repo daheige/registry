@@ -17,7 +17,7 @@ type Discovery interface {
 	// default selection strategy is RoundRobinHandler
 	Get(ctx context.Context, service, version string, strategyHandler ...StrategyHandler) (Endpoint, error)
 
-	// String 返回发现中心名称。
+	// String 返回发现中心名称
 	String() string
 }
 

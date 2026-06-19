@@ -51,9 +51,30 @@ func WithInstanceID(id string) RegistryOption {
 	}
 }
 
+// WithAuth 设置认证user/pwd
+func WithAuth(username string, password string) RegistryOption {
+	return func(r *ServiceRegistry) {
+		r.username = username
+		r.password = password
+	}
+}
+
+// WithClient 设置etcd client
+func WithClient(client *clientv3.Client) RegistryOption {
+	return func(r *ServiceRegistry) {
+		r.client = client
+	}
+}
+
 // ServiceRegistry 服务注册器。
 type ServiceRegistry struct {
-	client      *clientv3.Client
+	client *clientv3.Client
+
+	// Username is a username for authentication.
+	username string
+	// Password is a password for authentication.
+	password string
+
 	prefix      string
 	service     string
 	version     string
@@ -72,23 +93,13 @@ type ServiceRegistry struct {
 // service: 服务名，如 "order_service"
 // endpoint: 节点信息，其中 endpoint.Version 为空表示无版本。
 func NewServiceRegistry(etcdEndpoints []string, prefix, service string, endpoint registry.Endpoint, opts ...RegistryOption) (registry.Registry, error) {
-	cli, err := clientv3.New(clientv3.Config{
-		Endpoints:   etcdEndpoints,
-		DialTimeout: 5 * time.Second,
-	})
-	if err != nil {
-		return nil, err
-	}
-
 	if prefix == "" {
 		prefix = "/services/"
 	}
 	prefix = strings.TrimPrefix(prefix, "/")
 	prefix = strings.TrimSuffix(prefix, "/")
 	prefix = fmt.Sprintf("/%s", prefix)
-
 	r := &ServiceRegistry{
-		client:      cli,
 		prefix:      prefix,
 		service:     sanitizeService(service),
 		version:     endpoint.Version,
@@ -101,6 +112,21 @@ func NewServiceRegistry(etcdEndpoints []string, prefix, service string, endpoint
 
 	for _, opt := range opts {
 		opt(r)
+	}
+
+	if r.client == nil {
+		conf := clientv3.Config{
+			Endpoints:   etcdEndpoints,
+			DialTimeout: 5 * time.Second,
+			Username:    r.username,
+			Password:    r.password,
+		}
+
+		client, err := clientv3.New(conf)
+		if err != nil {
+			return nil, err
+		}
+		r.client = client
 	}
 
 	return r, nil
@@ -152,6 +178,7 @@ func (r *ServiceRegistry) registryKey() string {
 	if r.version == "" {
 		return fmt.Sprintf("%s/%s/%s", r.prefix, service, r.instanceID)
 	}
+
 	return fmt.Sprintf("%s/%s/%s/%s", r.prefix, service, r.version, r.instanceID)
 }
 

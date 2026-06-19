@@ -34,7 +34,7 @@
 
 | 包路径 | 职责 |
 | --- | --- |
-| `github.com/daheige/registry` | 抽象接口：`Registry`、`Discovery`、`Endpoint`、地址解析工具 |
+| `github.com/daheige/registry` | 抽象接口与类型：`Registry`、`Discovery`、`Endpoint`、地址解析工具 |
 | `github.com/daheige/registry/etcd` | 基于 etcd 的具体实现与 gRPC resolver |
 
 ### 数据模型
@@ -247,6 +247,35 @@ func main() {
 | `etcd.WithTTL(ttl int64)` | etcd 租约 TTL，单位秒，默认 10 |
 | `etcd.WithEtcdTimeout(timeout time.Duration)` | etcd 操作超时，默认 5 秒 |
 | `etcd.WithInstanceID(id string)` | 自定义实例标识，用于构造唯一注册 key |
+| `etcd.WithAuth(username, password string)` | 设置 etcd 认证用户名/密码 |
+| `etcd.WithClient(client *clientv3.Client)` | 传入自定义 etcd client，代替内部自动创建 |
+
+### 认证与自定义 client 示例
+
+```go
+// 使用用户名/密码连接 etcd
+reg, err := etcd.NewServiceRegistry(
+    []string{"127.0.0.1:12379"},
+    "/services/",
+    "order_service",
+    registry.Endpoint{Address: "10.0.1.5:50051", Protocol: registry.ProtocolGRPC},
+    etcd.WithAuth("root", "secret"),
+    etcd.WithTTL(10),
+)
+
+// 或者传入已有的 etcd client（便于复用连接、统一配置）
+cli, err := clientv3.New(clientv3.Config{Endpoints: []string{"127.0.0.1:12379"}})
+if err != nil {
+    log.Fatal(err)
+}
+reg, err = etcd.NewServiceRegistry(
+    []string{"127.0.0.1:12379"},
+    "/services/",
+    "order_service",
+    registry.Endpoint{Address: "10.0.1.5:50051", Protocol: registry.ProtocolGRPC},
+    etcd.WithClient(cli),
+)
+```
 
 ## 客户端服务发现和调用
 
@@ -311,8 +340,8 @@ if err != nil {
     log.Fatal(err)
 }
 
-// scheme 默认为 "etcd"
-etcd.RegisterEtcdResolver(discovery, "")
+// scheme 固定为 "etcd"
+etcd.RegisterEtcdResolver(discovery)
 
 conn, err := grpc.NewClient(
     "etcd:///order_service/v1",
@@ -330,7 +359,7 @@ defer conn.Close()
 也可以直接创建 `resolver.Builder`，便于在自定义 gRPC 客户端中显式注入：
 
 ```go
-builder := etcd.NewEtcdResolverBuilder(discovery, "etcd")
+builder := etcd.NewEtcdResolverBuilder(discovery)
 resolver.Register(builder)
 ```
 

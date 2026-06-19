@@ -97,26 +97,27 @@ func (d *etcdDiscovery) String() string {
 }
 
 // watch 是 etcd 内部监听实现，不暴露在 Discovery 公共接口中。
+// 监听指定 service+version 的 Put/Delete 事件，触发后重新拉取全量 endpoints。
 func (d *etcdDiscovery) watch(ctx context.Context, service, version string) (*etcdWatcher, error) {
 	prefix := d.servicePrefix(service, version)
-
-	w := &etcdWatcher{
-		ch:     make(chan []registry.Endpoint, 1),
-		stopCh: make(chan struct{}, 1),
-	}
 
 	// 先获取一次全量作为初始值。
 	endpoints, err := d.GetEndpoints(ctx, service, version)
 	if err != nil {
 		return nil, err
 	}
-	w.ch <- endpoints
 
 	watchCtx, cancel := context.WithCancel(ctx)
-	w.cancel = cancel
+	w := &etcdWatcher{
+		discovery: d,
+		stopCh:    make(chan struct{}),
+		updated:   make(chan struct{}, 1),
+		cancel:    cancel,
+		endpoints: endpoints,
+	}
 
 	go func() {
-		defer close(w.ch)
+		defer close(w.updated)
 		watchCh := d.client.Watch(watchCtx, prefix, clientv3.WithPrefix())
 		for {
 			select {
@@ -131,12 +132,30 @@ func (d *etcdDiscovery) watch(ctx context.Context, service, version string) (*et
 					continue
 				}
 
-				// 每次收到事件后重新拉取全量，保证删除/更新都能正确反映。
+				// 只在有 Put/Delete 变更时才重新加载全量数据。
+				changed := false
+				for _, event := range resp.Events {
+					if event.Type == clientv3.EventTypePut || event.Type == clientv3.EventTypeDelete {
+						changed = true
+						break
+					}
+				}
+				if !changed {
+					continue
+				}
+
 				endpoints, err := d.GetEndpoints(watchCtx, service, version)
 				if err != nil {
 					continue
 				}
-				if !w.push(endpoints) {
+				w.mu.Lock()
+				w.endpoints = endpoints
+				w.mu.Unlock()
+
+				// 发送变更信号；如果上游未消费，覆盖旧信号避免阻塞。
+				select {
+				case w.updated <- struct{}{}:
+				case <-w.stopCh:
 					return
 				}
 			}
@@ -151,23 +170,31 @@ func (d *etcdDiscovery) servicePrefix(service, version string) string {
 	if version == "" {
 		return fmt.Sprintf("%s/%s/", d.prefix, service)
 	}
+
 	return fmt.Sprintf("%s/%s/%s/", d.prefix, service, version)
 }
 
 // etcdWatcher etcd 监听器实现。
 type etcdWatcher struct {
-	ch     chan []registry.Endpoint
-	stopCh chan struct{}
-	cancel context.CancelFunc
-	once   sync.Once
+	discovery *etcdDiscovery
+	stopCh    chan struct{}
+	updated   chan struct{}
+	cancel    context.CancelFunc
+	once      sync.Once
+
+	mu        sync.Mutex
+	endpoints []registry.Endpoint
 }
 
 func (w *etcdWatcher) Next() ([]registry.Endpoint, error) {
-	endpoints, ok := <-w.ch
+	_, ok := <-w.updated
 	if !ok {
 		return nil, fmt.Errorf("watcher closed")
 	}
-	return endpoints, nil
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.endpoints, nil
 }
 
 func (w *etcdWatcher) Stop() {
@@ -177,15 +204,6 @@ func (w *etcdWatcher) Stop() {
 			w.cancel()
 		}
 	})
-}
-
-func (w *etcdWatcher) push(endpoints []registry.Endpoint) bool {
-	select {
-	case w.ch <- endpoints:
-		return true
-	case <-w.stopCh:
-		return false
-	}
 }
 
 func parseEndpoints(kvs []*mvccpb.KeyValue) []registry.Endpoint {
@@ -202,9 +220,11 @@ func parseEndpoints(kvs []*mvccpb.KeyValue) []registry.Endpoint {
 		if _, ok := seen[ep.Address]; ok {
 			continue
 		}
+
 		seen[ep.Address] = struct{}{}
 		endpoints = append(endpoints, ep)
 	}
+
 	return endpoints
 }
 
@@ -224,5 +244,6 @@ func filterDirectChildKvs(kvs []*mvccpb.KeyValue, prefix string) []*mvccpb.KeyVa
 		}
 		result = append(result, kv)
 	}
+
 	return result
 }

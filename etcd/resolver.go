@@ -12,8 +12,6 @@ import (
 	"github.com/daheige/registry"
 )
 
-const defaultScheme = "etcd"
-
 // etcdResolverBuilder 基于 Discovery 的 gRPC resolver 构造器。
 type etcdResolverBuilder struct {
 	discovery registry.Discovery
@@ -21,14 +19,12 @@ type etcdResolverBuilder struct {
 }
 
 // NewEtcdResolverBuilder 创建 gRPC resolver builder。
-// discovery 用于服务发现；scheme 为命名方案，传空则使用 "etcd"。
-func NewEtcdResolverBuilder(discovery registry.Discovery, scheme string) resolver.Builder {
-	if scheme == "" {
-		scheme = defaultScheme
-	}
+// 参数 discovery 用于服务发现
+// scheme使用etcd
+func NewEtcdResolverBuilder(discovery registry.Discovery) resolver.Builder {
 	return &etcdResolverBuilder{
 		discovery: discovery,
-		scheme:    scheme,
+		scheme:    "etcd",
 	}
 }
 
@@ -54,7 +50,7 @@ func (b *etcdResolverBuilder) Build(target resolver.Target, cc resolver.ClientCo
 		discovery: d,
 	}
 
-	// 初始化地址列表。
+	// 初始化地址列表
 	endpoints, err := d.GetEndpoints(ctx, service, version)
 	if err != nil {
 		cancel()
@@ -62,12 +58,13 @@ func (b *etcdResolverBuilder) Build(target resolver.Target, cc resolver.ClientCo
 	}
 	r.updateState(endpoints)
 
-	// 启动 etcd 内部 watch。
+	// 启动 etcd 内部 watch
 	watcher, err := d.watch(ctx, service, version)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
+
 	r.watcher = watcher
 
 	go r.watch()
@@ -99,6 +96,7 @@ func (r *etcdResolver) ResolveNow(_ resolver.ResolveNowOptions) {
 		log.Printf("etcd resolver resolve now failed: %v", err)
 		return
 	}
+
 	r.updateState(endpoints)
 }
 
@@ -125,6 +123,7 @@ func (r *etcdResolver) watch() {
 				log.Printf("etcd resolver watch closed: %v\n", err)
 				return
 			}
+
 			r.updateState(endpoints)
 		}
 	}
@@ -145,7 +144,7 @@ func (r *etcdResolver) updateState(endpoints []registry.Endpoint) {
 	}
 }
 
-func parseTarget(target resolver.Target) (service, version string) {
+func parseTarget(target resolver.Target) (string, string) {
 	// 只使用 URL.Path，避免 target.Endpoint() 在不同 gRPC 版本行为不一致导致解析错误。
 	path := strings.Trim(target.URL.Path, "/")
 	if path == "" {
@@ -153,14 +152,16 @@ func parseTarget(target resolver.Target) (service, version string) {
 	}
 
 	parts := strings.SplitN(path, "/", 2)
-	service = parts[0]
+	service := parts[0]
+	var version string
 	if len(parts) > 1 {
 		version = parts[1]
 	}
-	return
+
+	return service, version
 }
 
 // RegisterEtcdResolver 使用指定 Discovery 注册 etcd gRPC resolver。
-func RegisterEtcdResolver(discovery registry.Discovery, scheme string) {
-	resolver.Register(NewEtcdResolverBuilder(discovery, scheme))
+func RegisterEtcdResolver(discovery registry.Discovery) {
+	resolver.Register(NewEtcdResolverBuilder(discovery))
 }

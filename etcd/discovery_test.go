@@ -1,6 +1,7 @@
 package etcd
 
 import (
+	"strings"
 	"testing"
 
 	"go.etcd.io/etcd/api/v3/mvccpb"
@@ -19,7 +20,7 @@ func TestEtcdDiscoveryServicePrefix(t *testing.T) {
 		t.Errorf("servicePrefix() = %q, want %q", got, want)
 	}
 
-	// version 为空时 prefix 应省略版本段。
+	// version 为空时 prefix 应省略版本段，但保留末尾 /，避免误匹配其他服务名前缀。
 	if got, want := d.servicePrefix("Hello.Greeter", ""), "/services/Hello.Greeter/"; got != want {
 		t.Errorf("servicePrefix() with empty version = %q, want %q", got, want)
 	}
@@ -27,6 +28,13 @@ func TestEtcdDiscoveryServicePrefix(t *testing.T) {
 	// service 首尾斜杠应被去除
 	if got, want := d.servicePrefix("/Hello.Greeter/", "v1"), "/services/Hello.Greeter/v1/"; got != want {
 		t.Errorf("servicePrefix() with slashes = %q, want %q", got, want)
+	}
+
+	// 末尾带 / 可以保证 v1 不会前缀匹配到 v1-beta。
+	prefixV1 := d.servicePrefix("Hello.Greeter", "v1")
+	prefixV1Beta := d.servicePrefix("Hello.Greeter", "v1-beta")
+	if strings.HasPrefix(prefixV1Beta, prefixV1) {
+		t.Errorf("v1 prefix %q should not be a prefix of v1-beta prefix %q", prefixV1, prefixV1Beta)
 	}
 }
 
